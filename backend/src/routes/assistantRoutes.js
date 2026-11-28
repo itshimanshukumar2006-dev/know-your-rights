@@ -2,9 +2,15 @@
 import express from "express";
 import { z } from "zod";
 import pool from "../db.js";
+
 import { generateLegalAnswer } from "../services/openaiService.js";
+import { generateDemoAnswer } from "../services/demoService.js";
 
 const router = express.Router();
+
+// Demo mode is enabled only when explicitly set to true.
+const DEMO_MODE =
+  process.env.DEMO_MODE?.toLowerCase() === "true";
 
 // Validate incoming requests
 const askSchema = z.object({
@@ -51,8 +57,7 @@ router.post("/ask", async (req, res, next) => {
 
     const history = historyResult.rows.reverse();
 
-    // 3. Remove current question if frontend
-    // has already saved it in PostgreSQL
+    // 3. Remove current question if already saved
     const lastMessage = history[history.length - 1];
 
     if (
@@ -62,14 +67,23 @@ router.post("/ask", async (req, res, next) => {
       history.pop();
     }
 
-    // 4. Generate AI response
-    const answer = await generateLegalAnswer({
-      question,
-      language,
-      history,
-    });
+    // 4. Generate response
+    let answer;
 
-    // 5. Save AI response in PostgreSQL
+    if (DEMO_MODE) {
+      answer = generateDemoAnswer({
+        question,
+        language,
+      });
+    } else {
+      answer = await generateLegalAnswer({
+        question,
+        language,
+        history,
+      });
+    }
+
+    // 5. Save assistant response in PostgreSQL
     const savedMessage = await pool.query(
       `INSERT INTO messages
        (conversation_id, role, content)
@@ -78,9 +92,10 @@ router.post("/ask", async (req, res, next) => {
       [conversationId, answer]
     );
 
-    // 6. Return response to frontend
+    // 6. Return response
     return res.status(200).json({
       success: true,
+      mode: DEMO_MODE ? "demo" : "live",
       message: savedMessage.rows[0],
     });
 
@@ -98,4 +113,3 @@ router.post("/ask", async (req, res, next) => {
 });
 
 export default router;
-

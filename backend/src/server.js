@@ -15,10 +15,12 @@ import legalSearchRoutes from "./routes/legalSearchRoutes.js";
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Security headers
+// ==========================================
+// SECURITY MIDDLEWARE
+// ==========================================
+
 app.use(helmet());
 
-// Allow requests from your frontend
 app.use(
   cors({
     origin: process.env.FRONTEND_URL || "http://localhost:3000",
@@ -27,10 +29,12 @@ app.use(
   })
 );
 
-// Parse JSON requests
 app.use(express.json({ limit: "1mb" }));
 
-// API rate limiting
+// ==========================================
+// API RATE LIMITING
+// ==========================================
+
 app.use(
   "/api",
   rateLimit({
@@ -45,7 +49,10 @@ app.use(
   })
 );
 
-// Backend health check
+// ==========================================
+// HEALTH CHECK
+// ==========================================
+
 app.get("/api/health", (req, res) => {
   res.status(200).json({
     success: true,
@@ -53,22 +60,25 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// PostgreSQL health check
+// ==========================================
+// DATABASE HEALTH CHECK
+// ==========================================
+
 app.get("/api/db-health", async (req, res) => {
   try {
-    const result = await pool.query(
-      `SELECT current_database() AS database_name,
-              NOW() AS server_time`
-    );
+    const result = await pool.query(`
+      SELECT
+        current_database() AS database_name,
+        NOW() AS server_time
+    `);
 
     res.status(200).json({
       success: true,
       database: result.rows[0].database_name,
       serverTime: result.rows[0].server_time,
     });
-
   } catch (error) {
-    console.error("Database health check failed:", error.message);
+    console.error("Database health check failed:", error);
 
     res.status(503).json({
       success: false,
@@ -77,12 +87,18 @@ app.get("/api/db-health", async (req, res) => {
   }
 });
 
-// API routes
+// ==========================================
+// API ROUTES
+// ==========================================
+
 app.use("/api/conversations", conversationRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use("/api/legal", legalSearchRoutes);
 
-// Unknown route handler
+// ==========================================
+// UNKNOWN ROUTE HANDLER
+// ==========================================
+
 app.use((req, res) => {
   res.status(404).json({
     success: false,
@@ -90,24 +106,63 @@ app.use((req, res) => {
   });
 });
 
-// Global error handler
-app.use((error, req, res, next) => {
-  console.error("Backend error:", error.message);
+// ==========================================
+// GLOBAL ERROR HANDLER
+// ==========================================
 
+app.use((error, req, res, next) => {
   if (res.headersSent) {
     return next(error);
   }
 
-  res.status(error.status || 500).json({
+  console.error("Backend error:", error);
+
+  // Zod validation errors
+  if (error.name === "ZodError") {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request data.",
+      errors: error.issues,
+    });
+  }
+
+  // PostgreSQL unique constraint violation
+  if (error.code === "23505") {
+    return res.status(409).json({
+      success: false,
+      message: "This record already exists.",
+    });
+  }
+
+  // PostgreSQL foreign key violation
+  if (error.code === "23503") {
+    return res.status(400).json({
+      success: false,
+      message: "Referenced record does not exist.",
+    });
+  }
+
+  // Other errors
+  const statusCode =
+    Number.isInteger(error.status) &&
+    error.status >= 400 &&
+    error.status < 500
+      ? error.status
+      : 500;
+
+  res.status(statusCode).json({
     success: false,
     message:
-      error.status && error.status < 500
+      statusCode < 500
         ? error.message
         : "Internal server error. Please try again later.",
   });
 });
 
-// Start server
+// ==========================================
+// START SERVER
+// ==========================================
+
 app.listen(PORT, () => {
   console.log("--------------------------------");
   console.log("KNOW YOUR RIGHTS BACKEND");
@@ -115,6 +170,8 @@ app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   console.log(`API: http://localhost:${PORT}/api/health`);
   console.log(`Database: http://localhost:${PORT}/api/db-health`);
-  console.log(`Legal Search: http://localhost:${PORT}/api/legal/search?q=consumer`);
+  console.log(
+    `Legal Search: http://localhost:${PORT}/api/legal/search?q=consumer`
+  );
   console.log("--------------------------------");
 });

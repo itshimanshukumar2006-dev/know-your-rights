@@ -1,20 +1,38 @@
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api"
+).replace(/\/+$/, "");
 
-// Get or create this browser's conversation session ID.
+// ==========================================
+// SESSION MANAGEMENT
+// ==========================================
+
 export function getSessionId() {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined") {
+    return null;
+  }
 
-  let sessionId = localStorage.getItem("kyr_session_id");
+  const storageKey = "kyr_session_id";
 
-  if (!sessionId) {
+  let sessionId = localStorage.getItem(storageKey);
+
+  // Validate existing session ID
+  if (!sessionId || !isValidUUID(sessionId)) {
     sessionId = crypto.randomUUID();
-    localStorage.setItem("kyr_session_id", sessionId);
+    localStorage.setItem(storageKey, sessionId);
   }
 
   return sessionId;
 }
+
+function isValidUUID(value) {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+// ==========================================
+// RESPONSE HANDLING
+// ==========================================
 
 async function handleResponse(response, fallbackMessage) {
   const data = await response.json().catch(() => ({}));
@@ -26,15 +44,32 @@ async function handleResponse(response, fallbackMessage) {
   return data;
 }
 
-// Create a conversation.
+// ==========================================
+// COMMON REQUEST HEADERS
+// ==========================================
+
+function getHeaders() {
+  return {
+    "Content-Type": "application/json",
+  };
+}
+
+// ==========================================
+// CREATE CONVERSATION
+// ==========================================
+
 export async function createConversation(title, language = "en") {
+  const sessionId = getSessionId();
+
+  if (!sessionId) {
+    throw new Error("Session could not be initialized.");
+  }
+
   const response = await fetch(`${API_URL}/conversations`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers: getHeaders(),
     body: JSON.stringify({
-      sessionId: getSessionId(),
+      sessionId,
       title,
       language,
     }),
@@ -48,17 +83,24 @@ export async function createConversation(title, language = "en") {
   return data.conversation;
 }
 
-// Save a user message.
+// ==========================================
+// SAVE USER MESSAGE
+// ==========================================
+
 export async function saveMessage(conversationId, content) {
+  const sessionId = getSessionId();
+
+  if (!sessionId) {
+    throw new Error("Session could not be initialized.");
+  }
+
   const response = await fetch(
-    `${API_URL}/conversations/${conversationId}/messages`,
+    `${API_URL}/conversations/${encodeURIComponent(conversationId)}/messages`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: getHeaders(),
       body: JSON.stringify({
-        sessionId: getSessionId(),
+        sessionId,
         content,
       }),
     }
@@ -72,9 +114,16 @@ export async function saveMessage(conversationId, content) {
   return data.message;
 }
 
-// Load all conversations for this browser session.
+// ==========================================
+// GET ALL CONVERSATIONS
+// ==========================================
+
 export async function getConversations() {
   const sessionId = getSessionId();
+
+  if (!sessionId) {
+    return [];
+  }
 
   const response = await fetch(
     `${API_URL}/conversations?sessionId=${encodeURIComponent(sessionId)}`
@@ -88,12 +137,19 @@ export async function getConversations() {
   return data.conversations || [];
 }
 
-// Load one conversation and its messages.
+// ==========================================
+// GET ONE CONVERSATION
+// ==========================================
+
 export async function getConversation(conversationId) {
   const sessionId = getSessionId();
 
+  if (!sessionId) {
+    throw new Error("Session could not be initialized.");
+  }
+
   const response = await fetch(
-    `${API_URL}/conversations/${conversationId}?sessionId=${encodeURIComponent(sessionId)}`
+    `${API_URL}/conversations/${encodeURIComponent(conversationId)}?sessionId=${encodeURIComponent(sessionId)}`
   );
 
   return handleResponse(
@@ -102,20 +158,27 @@ export async function getConversation(conversationId) {
   );
 }
 
-// Send a question to the AI assistant.
+// ==========================================
+// ASK AI ASSISTANT
+// ==========================================
+
 export async function askAssistant(
   conversationId,
   question,
   language = "en"
 ) {
+  const sessionId = getSessionId();
+
+  if (!sessionId) {
+    throw new Error("Session could not be initialized.");
+  }
+
   const response = await fetch(`${API_URL}/assistant/ask`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers: getHeaders(),
     body: JSON.stringify({
       conversationId,
-      sessionId: getSessionId(),
+      sessionId,
       question,
       language,
     }),
